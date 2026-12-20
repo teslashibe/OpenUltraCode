@@ -215,11 +215,13 @@ describe("OpenUltraCode OpenCode 2 plugin entry point", () => {
       [
         "open_ultracode_completion_report",
         "open_ultracode_configure_fusion",
+        "open_ultracode_configure_models",
         "open_ultracode_list_models",
         "open_ultracode_record_blocked_check",
         "open_ultracode_record_intake",
         "open_ultracode_record_verification",
-        "open_ultracode_status"
+        "open_ultracode_status",
+        "open_ultracode_workflow_run"
       ]
     )
   })

@@ -2,8 +2,10 @@ import {
   adversarialPolicies,
   gatePolicies,
   highEffortLevels,
-  type OpenUltraCodeOptions
+  type OpenUltraCodeOptions,
+  type RoleModelsConfig
 } from "./types.js"
+import { isRoleModelReference } from "./role-models-tool.js"
 
 const defaultOptions: OpenUltraCodeOptions = {
   enabled: true,
@@ -41,6 +43,7 @@ export type OpenUltraCodeOptionsInput = {
   readonly notices?: {
     readonly showDegradation?: unknown
   }
+  readonly models?: Readonly<Record<string, unknown>>
 }
 
 export type OpenUltraCodeConfigResult =
@@ -97,6 +100,7 @@ export function parseOpenUltraCodeOptions(input: unknown): OpenUltraCodeConfigRe
     "notices.showDegradation",
     errors
   )
+  const models = readModelsConfig(options?.models, errors)
 
   if (errors.length > 0) {
     return { ok: false, errors }
@@ -119,7 +123,8 @@ export function parseOpenUltraCodeOptions(input: unknown): OpenUltraCodeConfigRe
         },
         notices: {
           showDegradation
-        }
+        },
+        ...(models === undefined ? {} : { models })
       }
     }
   }
@@ -141,7 +146,8 @@ export function parseOpenUltraCodeOptions(input: unknown): OpenUltraCodeConfigRe
       },
       notices: {
         showDegradation
-      }
+      },
+      ...(models === undefined ? {} : { models })
     }
   }
 }
@@ -235,4 +241,40 @@ function readPersistTranscripts(value: unknown, errors: string[]): false {
   }
   errors.push("state.persistTranscripts must be false; transcript persistence is not implemented")
   return false
+}
+
+const allowedModelRoleKeys = [
+  "default",
+  "coordinator",
+  "planner",
+  "implementer",
+  "adversary",
+  "reconciler",
+  "verifier",
+  "researcher",
+  "panelA",
+  "panelB",
+  "decider"
+] as const
+
+function readModelsConfig(value: unknown, errors: string[]): RoleModelsConfig | undefined {
+  if (value === undefined) return undefined
+  if (!isPlainObject(value)) {
+    errors.push("models must be an object when provided")
+    return undefined
+  }
+  const out: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    if (!(allowedModelRoleKeys as readonly string[]).includes(key)) {
+      errors.push(`models.${key} is not a recognized UltraCode role`)
+      continue
+    }
+    if (raw === undefined) continue
+    if (typeof raw !== "string" || !isRoleModelReference(raw, key !== "panelA" && key !== "panelB" && key !== "decider")) {
+      errors.push(`models.${key} must be a valid provider/model[#variant] reference`)
+      continue
+    }
+    out[key] = raw
+  }
+  return out as RoleModelsConfig
 }

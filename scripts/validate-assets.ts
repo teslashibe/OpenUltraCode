@@ -52,6 +52,7 @@ const requiredCommandAssets = [
   "ultracode-debug.md",
   "ultracode-fusion.md",
   "ultracode-fusion-models.md",
+  "ultracode-models.md",
   "ultracode-spec-audit.md",
   "ultracode-research.md",
   "ultracode-verify.md",
@@ -172,6 +173,10 @@ function validateCommands(root: string, errors: string[]): void {
     rejectModelOverride(relativePath, document, errors)
     if (fileName === "ultracode-fusion-models.md") {
       requireBody(relativePath, document.body, [/\$ARGUMENTS/, /open_ultracode_configure_fusion/i, /provider\/model/i, /selected model/i], errors)
+      continue
+    }
+    if (fileName === "ultracode-models.md") {
+      requireBody(relativePath, document.body, [/\$ARGUMENTS/, /open_ultracode_configure_models/i, /provider\/model/i, /selected model/i], errors)
       continue
     }
     requireBody(relativePath, document.body, [/\$ARGUMENTS/, /selected model/i, /Workflow mode:/i], errors)

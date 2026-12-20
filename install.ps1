@@ -41,6 +41,7 @@ $ShippedCommands = @(
   "ultracode-debug.md",
   "ultracode-fusion-models.md",
   "ultracode-fusion.md",
+  "ultracode-models.md",
   "ultracode-research.md",
   "ultracode-spec-audit.md",
   "ultracode-verify.md",

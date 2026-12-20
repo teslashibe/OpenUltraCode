@@ -8,6 +8,8 @@ import type { DegradationNotice, Finding, OpenUltraCodeOptions, VerificationEvid
 import type { WorkflowStateStore } from "./state.js"
 import { applyHighEffortRequestBehavior, type ModelLimits } from "./high-effort.js"
 import { configureFusionModels, fusionModelReferencePattern } from "./fusion-config-tool.js"
+import { configureRoleModels, roleModelReferencePattern } from "./role-models-tool.js"
+import { listSavedWorkflows, runDynamicWorkflow, saveWorkflowScript } from "./dynamic-workflow.js"
 import { createWorkflowStatusTool } from "./status-tool.js"
 import {
   createCompletionReportTool,
@@ -28,6 +30,7 @@ import type {
 } from "./opencode-v2.js"
 
 export const fusionPermissionAction = "open_ultracode_configure_fusion"
+export const roleModelsPermissionAction = "open_ultracode_configure_models"
 const activationMarker = "OpenUltraCode mode active:"
 const continuityHeading = "OpenUltraCode workflow continuity"
 
@@ -63,7 +66,7 @@ export async function registerOpenUltraCode(
       applyHighEffortRequestBehavior(config.highEffort, event.options, await modelLimits(catalog, event.model))
     })),
     ctx.session.hook("prompt", guarded("prompt hook", async (event: SessionPromptEvent) => {
-      await activateWorkflow(stateStore, event)
+      await activateWorkflow(stateStore, config, event)
       await checkFusionModels(catalog, stateStore, projectDirectory, event)
     })),
     ctx.session.hook("compaction", guarded("compaction hook", async (event) => {
@@ -223,6 +226,100 @@ function createTools(
         }
         return { content: JSON.stringify(await configureFusionModels(projectDirectory, request), null, 2) }
       }
+    },
+    {
+      name: roleModelsPermissionAction,
+      description:
+        "Read or update the persistent OpenUltraCode role agent models (all, coordinator, planner, implementer, adversary, reconciler, verifier, researcher, panelA, panelB, decider). Pass \"inherit\" on a workflow role to inherit the active selected session model.",
+      input: {
+        type: "object",
+        properties: {
+          all: { type: "string", pattern: roleModelReferencePattern.source, description: "Set all 7 workflow role agents to this provider/model[#variant] or \"inherit\"." },
+          coordinator: { type: "string", pattern: roleModelReferencePattern.source },
+          planner: { type: "string", pattern: roleModelReferencePattern.source },
+          implementer: { type: "string", pattern: roleModelReferencePattern.source },
+          adversary: { type: "string", pattern: roleModelReferencePattern.source },
+          reconciler: { type: "string", pattern: roleModelReferencePattern.source },
+          verifier: { type: "string", pattern: roleModelReferencePattern.source },
+          researcher: { type: "string", pattern: roleModelReferencePattern.source },
+          panelA: { type: "string", pattern: fusionModelReferencePattern.source },
+          panelB: { type: "string", pattern: fusionModelReferencePattern.source },
+          decider: { type: "string", pattern: fusionModelReferencePattern.source }
+        },
+        additionalProperties: false
+      },
+      execute: async (input: unknown, context: ToolExecutionContext) => {
+        const request = isRecord(input) ? input : {}
+        const roleKeys = ["all", "coordinator", "planner", "implementer", "adversary", "reconciler", "verifier", "researcher", "panelA", "panelB", "decider"]
+        if (roleKeys.some((key) => request[key] !== undefined)) {
+          await ctx.permission.assert({
+            sessionID: context.sessionID,
+            agent: context.agent,
+            action: roleModelsPermissionAction,
+            resources: [projectDirectory],
+            source: { type: "tool", messageID: context.messageID, id: context.id }
+          })
+        }
+        const configured = await configureRoleModels(projectDirectory, request)
+        return {
+          content: JSON.stringify(
+            {
+              ...configured,
+              ...(config.models === undefined ? {} : { configOverrides: config.models })
+            },
+            null,
+            2
+          )
+        }
+      }
+    },
+    {
+      name: "open_ultracode_workflow_run",
+      description:
+        "Execute, resume, list, or save a Claude Code-compatible Dynamic Workflow script (top-level await JS with phase(), log(), agent(), pipeline(), parallel(), and deterministic replay journaling).",
+      input: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["run", "list", "save"], description: "Defaults to \"run\"." },
+          script: { type: "string", description: "JavaScript workflow body or module with export const meta = { name, description }." },
+          workflowName: { type: "string", description: "Saved workflow name in .claude/workflows/ or .opencode/workflows/." },
+          args: { description: "Optional structured input exposed as the global `args` inside the workflow script." },
+          resumeRunId: { type: "string", description: "Optional prior runId to replay cached completed agent() calls from." },
+          maxConcurrent: { type: "number", description: "Maximum concurrent agent() calls (1..256, default 16)." },
+          saveScope: { type: "string", enum: ["project", "personal"], description: "Where to save when action is \"save\"." }
+        },
+        additionalProperties: false
+      },
+      execute: async (input: unknown) => {
+        const req = isRecord(input) ? input : {}
+        const action = typeof req.action === "string" ? req.action : "run"
+        if (action === "list") {
+          const workflows = await listSavedWorkflows(projectDirectory)
+          return { content: JSON.stringify({ workflows }, null, 2) }
+        }
+        if (action === "save") {
+          const name = typeof req.workflowName === "string" ? req.workflowName : ""
+          const script = typeof req.script === "string" ? req.script : ""
+          const scope = req.saveScope === "personal" ? "personal" : "project"
+          const savedPath = await saveWorkflowScript(projectDirectory, name, script, scope)
+          return { content: JSON.stringify({ saved: true, name, path: savedPath, scope }, null, 2) }
+        }
+        const roleConfig = await configureRoleModels(projectDirectory, {}).catch(() => undefined)
+        const mergedRoleModels: Record<string, string> = {
+          ...(roleConfig?.models ?? {}),
+          ...(config.models ?? {})
+        }
+        const record = await runDynamicWorkflow({
+          projectRoot: projectDirectory,
+          ...(typeof req.script === "string" ? { script: req.script } : {}),
+          ...(typeof req.workflowName === "string" ? { workflowName: req.workflowName } : {}),
+          ...(req.args === undefined ? {} : { args: req.args }),
+          ...(typeof req.resumeRunId === "string" ? { resumeRunId: req.resumeRunId } : {}),
+          ...(typeof req.maxConcurrent === "number" ? { maxConcurrent: req.maxConcurrent } : {}),
+          roleModels: mergedRoleModels
+        })
+        return { content: JSON.stringify(record, null, 2) }
+      }
     }
   ]
 }
@@ -294,9 +391,13 @@ async function recordPermissionRejection(
   await blockFromPermission(stateStore, operation, reason)
 }
 
-/** Starts or continues the workflow for an OpenUltraCode command and marks the prompt once. */
-async function activateWorkflow(stateStore: WorkflowStateStore, event: SessionPromptEvent): Promise<void> {
-  const command = readWorkflowCommand(event.prompt.text)
+/** Starts or continues the workflow for an OpenUltraCode command or unquoted ultracode keyword and marks the prompt once. */
+async function activateWorkflow(
+  stateStore: WorkflowStateStore,
+  config: OpenUltraCodeOptions,
+  event: SessionPromptEvent
+): Promise<void> {
+  const command = readWorkflowCommand(event.prompt.text) ?? readKeywordWorkflowCommand(event.prompt.text)
   if (command === undefined) {
     return
   }
@@ -304,10 +405,32 @@ async function activateWorkflow(stateStore: WorkflowStateStore, event: SessionPr
   await startWorkflow(stateStore, command, event.sessionID)
 
   if (!event.prompt.text.includes(activationMarker)) {
+    const modelHint = formatConfiguredRoleModelsHint(config)
     // Put the marker into the admitted prompt so users and the model see it without a TUI hook.
     event.prompt.text = `${event.prompt.text}\n\n${activationMarker} ${command.label}. The active selected opencode model is preserved. ` +
-      "Record intake with open_ultracode_record_intake, evidence with open_ultracode_record_verification, and finish with open_ultracode_completion_report."
+      "Record intake with open_ultracode_record_intake, evidence with open_ultracode_record_verification, and finish with open_ultracode_completion_report." +
+      modelHint
   }
+}
+
+function readKeywordWorkflowCommand(text: string): { readonly label: string; readonly mode: "build"; readonly goal?: string } | undefined {
+  const withoutBackticks = text.replace(/`[^`]*`/gu, "")
+  const match = /^\s*ultracode(?:\s*:\s*|\s+)(.+)$/isu.exec(withoutBackticks)
+  if (match?.[1] === undefined) return undefined
+  const goal = match[1].trim()
+  return {
+    label: "comprehensive",
+    mode: "build",
+    ...(goal.length > 0 ? { goal } : {})
+  }
+}
+
+function formatConfiguredRoleModelsHint(config: OpenUltraCodeOptions): string {
+  if (config.models === undefined) return ""
+  const entries = Object.entries(config.models).filter(([, value]) => typeof value === "string" && value !== "inherit")
+  if (entries.length === 0) return ""
+  const pairs = entries.map(([role, model]) => `${role}=${model}`).join(", ")
+  return ` Role model overrides (${pairs}): pass the matching model parameter when dispatching subagents.`
 }
 
 const fusionCheckMarker = "OpenUltraCode fusion check:"

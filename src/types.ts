@@ -148,6 +148,20 @@ export interface HighEffortOptions {
   readonly outputTokens?: number
 }
 
+export interface RoleModelsConfig {
+  readonly default?: string
+  readonly coordinator?: string
+  readonly planner?: string
+  readonly implementer?: string
+  readonly adversary?: string
+  readonly reconciler?: string
+  readonly verifier?: string
+  readonly researcher?: string
+  readonly panelA?: string
+  readonly panelB?: string
+  readonly decider?: string
+}
+
 export interface OpenUltraCodeOptions {
   readonly enabled: boolean
   readonly adversarialReview: AdversarialPolicy
@@ -160,6 +174,7 @@ export interface OpenUltraCodeOptions {
   readonly notices: {
     readonly showDegradation: boolean
   }
+  readonly models?: RoleModelsConfig
 }
 
 export interface WorkflowState {
