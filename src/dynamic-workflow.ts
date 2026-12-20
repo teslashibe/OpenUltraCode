@@ -6,6 +6,8 @@ import vm from "node:vm"
 export const MAX_PARALLEL_ITEMS = 4096
 export const MAX_AGENT_CALLS_PER_RUN = 1000
 export const DEFAULT_MAX_CONCURRENT_AGENTS = 16
+export const DEFAULT_MAX_STRUCTURED_OUTPUT_RETRIES = 5
+const SAFE_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u
 
 export interface DynamicWorkflowMeta {
   readonly name: string
@@ -144,6 +146,12 @@ export async function runDynamicWorkflow(input: RunDynamicWorkflowInput): Promis
 
   const { meta, body } = parseWorkflowMeta(scriptSource)
   const runId = input.runId ?? `wf_${Date.now()}`
+  if (!SAFE_RUN_ID_RE.test(runId)) {
+    throw new TypeError("runId must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+  }
+  if (input.resumeRunId !== undefined && !SAFE_RUN_ID_RE.test(input.resumeRunId)) {
+    throw new TypeError("resumeRunId must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+  }
   const workflowName = meta?.name ?? input.workflowName ?? runId
   const startedAt = new Date().toISOString()
 
@@ -469,18 +477,26 @@ export async function listSavedWorkflows(projectRoot: string): Promise<Array<Dyn
 }
 
 async function loadSavedWorkflowScript(projectRoot: string, name: string): Promise<string | undefined> {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/iu.test(name)) {
+    throw new TypeError("workflowName must match ^[a-z0-9][a-z0-9_-]{0,63}$")
+  }
   const listed = await listSavedWorkflows(projectRoot)
   const found = listed.find((item) => item.name === name)
   if (found === undefined) return undefined
+  await rejectSymlink(found.path)
   return readFile(found.path, "utf8")
 }
 
 function runJournalPath(projectRoot: string, runId: string): string {
+  if (!SAFE_RUN_ID_RE.test(runId)) {
+    throw new TypeError("Invalid workflow runId")
+  }
   return join(projectRoot, ".opencode", "open-ultracode", "workflows", `${runId}.json`)
 }
 
 async function saveRunJournal(projectRoot: string, record: DynamicWorkflowRunRecord): Promise<void> {
   const target = runJournalPath(projectRoot, record.runId)
+  await rejectSymlink(target)
   await mkdir(dirname(target), { recursive: true })
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   await writeFile(tmp, JSON.stringify(record, null, 2), "utf8")

@@ -263,8 +263,17 @@ function readModelsConfig(value: unknown, errors: string[]): RoleModelsConfig | 
     errors.push("models must be an object when provided")
     return undefined
   }
-  const out: Record<string, string> = {}
+  const out: Record<string, unknown> = {}
   for (const [key, raw] of Object.entries(value)) {
+    if (key === "orchestratorSelects") {
+      if (raw === undefined) continue
+      if (typeof raw !== "boolean") {
+        errors.push("models.orchestratorSelects must be a boolean when provided")
+        continue
+      }
+      out.orchestratorSelects = raw
+      continue
+    }
     if (!(allowedModelRoleKeys as readonly string[]).includes(key)) {
       errors.push(`models.${key} is not a recognized UltraCode role`)
       continue

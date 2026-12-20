@@ -252,6 +252,13 @@ function createTools(
         const request = isRecord(input) ? input : {}
         const roleKeys = ["all", "coordinator", "planner", "implementer", "adversary", "reconciler", "verifier", "researcher", "panelA", "panelB", "decider"]
         if (roleKeys.some((key) => request[key] !== undefined)) {
+          const requestedRefs = Object.fromEntries(
+            roleKeys.flatMap((key) =>
+              typeof request[key] === "string" && request[key] !== "inherit" ? [[key, request[key]]] : []
+            )
+          ) as Record<string, string>
+          const issues = await fusionModelIssues(catalog, requestedRefs)
+          if (issues.length > 0) throw new TypeError(issues.map(describeFusionModelIssue).join(" "))
           await ctx.permission.assert({
             sessionID: context.sessionID,
             agent: context.agent,
@@ -305,9 +312,16 @@ function createTools(
           return { content: JSON.stringify({ saved: true, name, path: savedPath, scope }, null, 2) }
         }
         const roleConfig = await configureRoleModels(projectDirectory, {}).catch(() => undefined)
+        const configRoleStrings = config.models === undefined
+          ? {}
+          : Object.fromEntries(
+              Object.entries(config.models).filter(
+                (entry): entry is [string, string] => entry[0] !== "orchestratorSelects" && typeof entry[1] === "string"
+              )
+            )
         const mergedRoleModels: Record<string, string> = {
           ...(roleConfig?.models ?? {}),
-          ...(config.models ?? {})
+          ...configRoleStrings
         }
         const record = await runDynamicWorkflow({
           projectRoot: projectDirectory,
@@ -405,7 +419,7 @@ async function activateWorkflow(
   await startWorkflow(stateStore, command, event.sessionID)
 
   if (!event.prompt.text.includes(activationMarker)) {
-    const modelHint = formatConfiguredRoleModelsHint(config)
+    const modelHint = formatConfiguredRoleModelsHint(config, event.prompt.text)
     // Put the marker into the admitted prompt so users and the model see it without a TUI hook.
     event.prompt.text = `${event.prompt.text}\n\n${activationMarker} ${command.label}. The active selected opencode model is preserved. ` +
       "Record intake with open_ultracode_record_intake, evidence with open_ultracode_record_verification, and finish with open_ultracode_completion_report." +
@@ -425,12 +439,25 @@ function readKeywordWorkflowCommand(text: string): { readonly label: string; rea
   }
 }
 
-function formatConfiguredRoleModelsHint(config: OpenUltraCodeOptions): string {
-  if (config.models === undefined) return ""
-  const entries = Object.entries(config.models).filter(([, value]) => typeof value === "string" && value !== "inherit")
-  if (entries.length === 0) return ""
-  const pairs = entries.map(([role, model]) => `${role}=${model}`).join(", ")
-  return ` Role model overrides (${pairs}): pass the matching model parameter when dispatching subagents.`
+function formatConfiguredRoleModelsHint(config: OpenUltraCodeOptions, promptText?: string): string {
+  const autoFlag = promptText !== undefined && /(?:^|\s)--auto-models(?:\s|$)/iu.test(promptText)
+  const orchestratorSelects = config.models?.orchestratorSelects === true || autoFlag
+  const entries = config.models === undefined
+    ? []
+    : Object.entries(config.models).filter(
+        ([key, value]) => key !== "orchestratorSelects" && typeof value === "string" && value !== "inherit"
+      )
+  const parts: string[] = []
+  if (entries.length > 0) {
+    const pairs = entries.map(([role, model]) => `${role}=${String(model)}`).join(", ")
+    parts.push(`Role model overrides (${pairs}): pass the matching model parameter when dispatching subagents.`)
+  }
+  if (orchestratorSelects) {
+    parts.push(
+      "Orchestrator model selection is enabled: call open_ultracode_list_models during intake/planning and assign the optimal provider/model[#variant] to each role or subagent step (or persist them with open_ultracode_configure_models)."
+    )
+  }
+  return parts.length === 0 ? "" : ` ${parts.join(" ")}`
 }
 
 const fusionCheckMarker = "OpenUltraCode fusion check:"

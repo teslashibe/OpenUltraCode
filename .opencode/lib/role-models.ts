@@ -188,9 +188,10 @@ export function applyRoleModelToFrontmatter(content: string, fileName: string, s
   }
   const newline = match[1]
   const body = content.slice(match[0].length)
+  const isFusionFile = /^ultracode-fusion-/u.test(fileName)
   const lines = match[2]
     .split(/\r?\n/u)
-    .filter((line) => !/^(?:model|variant):[ \t]*/u.test(line))
+    .filter((line) => !/^(?:model|variant):[ \t]*/u.test(line) && (!isFusionFile || !/^reasoningEffort:[ \t]*/u.test(line)))
 
   if (spec !== "inherit") {
     const hashIndex = spec.indexOf("#")
@@ -198,7 +199,13 @@ export function applyRoleModelToFrontmatter(content: string, fileName: string, s
     const variant = hashIndex >= 0 ? spec.slice(hashIndex + 1) : undefined
     const modeIndex = lines.findIndex((line) => /^mode:[ \t]*/u.test(line))
     const insertAt = modeIndex >= 0 ? modeIndex + 1 : lines.length
-    const additions = variant !== undefined ? [`model: ${baseModel}`, `variant: ${variant}`] : [`model: ${baseModel}`]
+    const additions = [`model: ${baseModel}`]
+    if (variant !== undefined) {
+      additions.push(`variant: ${variant}`)
+    }
+    if (isFusionFile && variant === "max") {
+      additions.push("reasoningEffort: max")
+    }
     lines.splice(insertAt, 0, ...additions)
   }
 

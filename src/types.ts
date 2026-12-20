@@ -149,6 +149,7 @@ export interface HighEffortOptions {
 }
 
 export interface RoleModelsConfig {
+  readonly orchestratorSelects?: boolean
   readonly default?: string
   readonly coordinator?: string
   readonly planner?: string

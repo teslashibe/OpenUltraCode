@@ -62,6 +62,7 @@ describe("configureRoleModels & options.models", () => {
   it("validates models in parseOpenUltraCodeOptions", () => {
     const valid = parseOpenUltraCodeOptions({
       models: {
+        orchestratorSelects: true,
         default: "acme/model-alpha#max",
         adversary: "acme/model-beta#high",
         implementer: "inherit"
@@ -70,6 +71,7 @@ describe("configureRoleModels & options.models", () => {
     assert.equal(valid.ok, true)
     if (valid.ok) {
       assert.deepEqual(valid.value.models, {
+        orchestratorSelects: true,
         default: "acme/model-alpha#max",
         adversary: "acme/model-beta#high",
         implementer: "inherit"
@@ -78,6 +80,7 @@ describe("configureRoleModels & options.models", () => {
 
     const invalid = parseOpenUltraCodeOptions({
       models: {
+        orchestratorSelects: "yes" as unknown as boolean,
         unknownRole: "acme/model-beta",
         panelA: "inherit"
       }
@@ -180,6 +183,25 @@ return results.filter(Boolean)
         properties: { files: { type: "array" } }
       })
       assert.match(contradiction ?? "", /schema contradiction/u)
+
+      await assert.rejects(
+        () =>
+          runDynamicWorkflow({
+            projectRoot: root,
+            runId: "../traversal",
+            script: "return 1"
+          }),
+        /runId must match/u
+      )
+      await assert.rejects(
+        () =>
+          runDynamicWorkflow({
+            projectRoot: root,
+            resumeRunId: "../../traversal",
+            script: "return 1"
+          }),
+        /resumeRunId must match/u
+      )
     } finally {
       await rm(root, { recursive: true, force: true })
     }
